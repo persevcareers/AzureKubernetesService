@@ -86,12 +86,11 @@ The automatically provisioned Application Gateway will be placed inside the AKS-
 ```bash
 NODE_RG=$(az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01" \
   --query "properties.nodeResourceGroup" \
   --output tsv)
 
-echo "AKS Resource Group:      $RESOURCE_GROUP"
-echo "AKS Node Resource Group: $NODE_RG"
+echo "$NODE_RG"
 ```
 
 ---
@@ -102,28 +101,28 @@ echo "AKS Node Resource Group: $NODE_RG"
 echo "Network Plugin:"
 az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01" \
   --query "properties.networkProfile.networkPlugin" \
   --output tsv
 
 echo "Network Mode:"
 az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01" \
   --query "properties.networkProfile.networkMode" \
   --output tsv
 
 echo "Network Policy:"
 az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01" \
   --query "properties.networkProfile.networkPolicy" \
   --output tsv
 
 echo "Node Pools:"
 az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01" \
   --query "properties.agentPoolProfiles[].{name:name,mode:mode,count:count,vnetSubnetId:vnetSubnetID}" \
   --output table
 ```
@@ -136,7 +135,7 @@ az rest \
 # Step 1: Try reading subnet ID from AKS node pool config
 AKS_SUBNET_ID=$(az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01" \
   --query "properties.agentPoolProfiles[0].vnetSubnetID" \
   --output tsv)
 
@@ -163,8 +162,8 @@ if [ -z "$AKS_SUBNET_ID" ]; then
 fi
 
 # Extract VNet name and resource group
-VNET_NAME=$(echo "$AKS_SUBNET_ID" \vert{} awk -F/ '{print $(NF-2)}')
-VNET_RG=$(echo "$AKS_SUBNET_ID" \vert{} awk -F/ '{print $(NF-6)}')
+VNET_NAME=$(echo "$AKS_SUBNET_ID" | awk -F/ '{print $(NF-2)}')
+VNET_RG=$(echo "$AKS_SUBNET_ID" | awk -F/ '{print $(NF-6)}')
 
 echo "AKS Subnet ID:       $AKS_SUBNET_ID"
 echo "VNet Name:           $VNET_NAME"
@@ -179,7 +178,7 @@ echo "VNet Resource Group: $VNET_RG"
 echo "VNet Address Space:"
 az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$VNET_RG/providers/Microsoft.Network/virtualNetworks/$VNET_NAME?api-version=2024-07-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$VNET_RG/providers/Microsoft.Network/virtualNetworks/$VNET_NAME?api-version=2024-07-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$VNET_RG/providers/Microsoft.Network/virtualNetworks/$VNET_NAME?api-version=2024-07-01" \
   --query "properties.addressSpace.addressPrefixes" \
   --output table
 
