@@ -69,9 +69,10 @@ AKS_NAME="dev-k8s-cluster"
 APPGW_NAME="dev-k8s-appgw"
 
 # Verify cluster access
+
 az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01" \
   --query "{name:name,location:location,provisioningState:properties.provisioningState}" \
   --output table
 ```
