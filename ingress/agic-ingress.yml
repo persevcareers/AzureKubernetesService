@@ -1,0 +1,25 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ssp-service-ingress
+  annotations:
+    appgw.ingress.kubernetes.io/backend-path-prefix: /
+spec:
+  ingressClassName: azure-application-gateway
+  rules:
+  - http:
+      paths:
+      - path: /version1
+        pathType: Prefix
+        backend:
+          service:
+            name: ssp-service-v1
+            port:
+              number: 80
+      - path: /version2
+        pathType: Prefix
+        backend:
+          service:
+            name: ssp-service-v2
+            port:
+              number: 80
