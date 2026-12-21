@@ -1,85 +1,76 @@
-# Complete Cleanup Guide: AGIC, Application Gateway & Sample App
+# Complete AGIC & Application Gateway Cleanup on Existing AKS
 
-> **Warning:** These commands permanently delete the sample app, Ingress, AGIC add-on, Application Gateway (`dev-k8s-appgw`), its Public IP, and the dedicated subnet created during deployment. They do **not** delete your AKS cluster (`dev-k8s-cluster`) or its existing VNet.
-
-## 1. What Was Deployed (To Be Deleted)
-
-| Layer | Resource | Name / Identifier | Location |
-|---|---|---|---|
-| **Kubernetes** | Ingress | `aspnetapp-ingress` | Default namespace |
-| **Kubernetes** | Service (`ClusterIP`) | `aspnetapp` | Default namespace |
-| **Kubernetes** | Deployment (2 replicas) | `aspnetapp` | Default namespace |
-| **AKS Add-on** | AGIC Managed Add-on | `ingress-appgw` (pod in `kube-system`) | `dev-k8s-cluster` |
-| **Azure Network** | Application Gateway (`Standard_v2`) | `dev-k8s-appgw` | `NODE_RG` (`MC_dev-env_dev-k8s-cluster_southindia`) |
-| **Azure Network** | Public IP Address | Auto-created with AppGW | `NODE_RG` |
-| **Azure Network** | Dedicated Subnet | Matching `APPGW_SUBNET_CIDR` (e.g., `10.225.0.0/24`) | AKS VNet |
-| **Azure Identity** | Managed Identity | `ingressapplicationgateway-dev-k8s-cluster` | `NODE_RG` |
+This runbook removes everything created during the AGIC deployment while leaving your existing AKS cluster (`dev-k8s-cluster`) intact:
+- Sample Kubernetes resources (`Ingress`, `Service`, `Deployment`)
+- AGIC managed add-on on AKS
+- Auto-provisioned Application Gateway (`dev-k8s-appgw`)
+- Auto-created Public IP address
+- Auto-created dedicated subnet (`dev-k8s-appgw-subnet` / `10.225.0.0/24`)
 
 ---
 
-## 2. Set Environment Variables & Capture IDs Before Deleting
-
-Run this **first** so you capture the exact Resource IDs (AppGW, Public IP, and Subnet) before disabling the add-on clears them from the AKS cluster config.
+## 1. Set Variables & Discover Resources
 
 ```bash
 SUB_ID=$(az account show --query id --output tsv)
 RESOURCE_GROUP="dev-env"
 AKS_NAME="dev-k8s-cluster"
+APPGW_NAME="dev-k8s-appgw"
+APPGW_SUBNET_NAME="dev-k8s-appgw-subnet"
 
-# Get AKS Node Resource Group
-NODE_RG=$(az aks show \
-  --resource-group "$RESOURCE_GROUP" \
-  --name "$AKS_NAME" \
-  --query "nodeResourceGroup" \
+AKS_URL="[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)"
+
+NODE_RG=$(az rest --method get --url "$AKS_URL" --query "properties.nodeResourceGroup" --output tsv)
+
+APPGW_ID=$(az rest --method get --url "$AKS_URL" \
+  --query "properties.addonProfiles.ingressApplicationGateway.config.effectiveApplicationGatewayId" \
   --output tsv)
 
-# Capture Application Gateway ID
-APPGW_ID=$(az aks show \
-  --resource-group "$RESOURCE_GROUP" \
-  --name "$AKS_NAME" \
-  --query "addonProfiles.ingressApplicationGateway.config.effectiveApplicationGatewayId" \
-  --output tsv)
+PUBLIC_IP_ID=""
+if [ -n "$APPGW_ID" ]; then
+  PUBLIC_IP_ID=$(az rest --method get \
+    --url "[https://management.azure.com](https://management.azure.com)${APPGW_ID}?api-version=2024-07-01" \
+    --query "properties.frontendIPConfigurations[0].properties.publicIPAddress.id" \
+    --output tsv)
+fi
 
-# Capture Public IP ID and Subnet ID attached to the AppGW
-PUBLIC_IP_ID=$(az network application-gateway show \
-  --ids "$APPGW_ID" \
-  --query "frontendIPConfigurations[0].publicIPAddress.id" \
-  --output tsv 2>/dev/null)
+# Discover VNet name and resource group
+AKS_SUBNET_ID=$(az rest --method get --url "$AKS_URL" \
+  --query "properties.agentPoolProfiles[0].vnetSubnetID" --output tsv)
 
-APPGW_SUBNET_ID=$(az network application-gateway show \
-  --ids "$APPGW_ID" \
-  --query "gatewayIPConfigurations[0].subnet.id" \
-  --output tsv 2>/dev/null)
+if [ -z "$AKS_SUBNET_ID" ]; then
+  AKS_SUBNET_ID=$(az vmss list --resource-group "$NODE_RG" \
+    --query "[0].virtualMachineProfile.networkProfile.networkInterfaceConfigurations[0].ipConfigurations[0].subnet.id" \
+    --output tsv)
+fi
 
-echo "NODE_RG:         $NODE_RG"
-echo "APPGW_ID:        $APPGW_ID"
-echo "PUBLIC_IP_ID:    $PUBLIC_IP_ID"
-echo "APPGW_SUBNET_ID: $APPGW_SUBNET_ID"
+VNET_NAME=$(echo "$AKS_SUBNET_ID" \vert{} awk -F/ '{print $(NF-2)}')
+VNET_RG=$(echo "$AKS_SUBNET_ID" \vert{} awk -F/ '{print $(NF-6)}')
+
+echo "Node RG:      $NODE_RG"
+echo "AppGW ID:     $APPGW_ID"
+echo "Public IP ID: $PUBLIC_IP_ID"
+echo "VNet:         $VNET_NAME ($VNET_RG)"
 ```
-
-*Verification:* Confirm that `NODE_RG` and `APPGW_ID` print non-empty values.
 
 ---
 
-## 3. Delete Kubernetes Resources
+## 2. Delete Kubernetes Resources
+
+Remove the Ingress first so AGIC stops reconciling it, then delete the sample Service and Deployment:
 
 ```bash
-# Delete Ingress, Service, and Deployment
 kubectl delete ingress aspnetapp-ingress --ignore-not-found
 kubectl delete svc aspnetapp --ignore-not-found
 kubectl delete deployment aspnetapp --ignore-not-found
 
-# Remove local YAML files (optional)
-rm -f aspnetapp.yaml ingress.yaml
+# Optional: remove local YAML files if present
+rm -f aspnetapp.yaml ingress.yaml app-and-ingress.yaml
 ```
-
-*Verification:* Run `kubectl get ingress,svc,deploy aspnetapp aspnetapp-ingress` and confirm none are found.
 
 ---
 
-## 4. Disable the AGIC Managed Add-on
-
-Disabling the add-on removes the `ingress-appgw` pod from `kube-system` and unlinks AKS from the Application Gateway. It does **not** automatically delete the Application Gateway resource itself.
+## 3. Disable AGIC Add-on on AKS
 
 ```bash
 az aks disable-addons \
@@ -88,71 +79,93 @@ az aks disable-addons \
   --addons ingress-appgw
 ```
 
-*Verification:*
-
-```bash
-kubectl get pods -n kube-system -l app=ingress-appgw
-```
-
-Confirm it returns `No resources found in kube-system namespace.`
+*Wait for the command to finish (typically 1–2 minutes). Disabling the add-on removes the AGIC pod from `kube-system` but does **not** automatically delete the Application Gateway, Public IP, or subnet.*
 
 ---
 
-## 5. Delete the Application Gateway (`Standard_v2`)
+## 4. Delete the Application Gateway (L7 LB)
 
 ```bash
 if [ -n "$APPGW_ID" ]; then
-  az network application-gateway delete --ids "$APPGW_ID"
+  az rest \
+    --method delete \
+    --url "[https://management.azure.com](https://management.azure.com)${APPGW_ID}?api-version=2024-07-01"
 else
-  # Fallback if APPGW_ID was empty
-  az network application-gateway delete \
-    --resource-group "$NODE_RG" \
-    --name "dev-k8s-appgw"
+  az rest \
+    --method delete \
+    --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$NODE_RG/providers/Microsoft.Network/applicationGateways/$APPGW_NAME?api-version=2024-07-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$NODE_RG/providers/Microsoft.Network/applicationGateways/$APPGW_NAME?api-version=2024-07-01)"
 fi
 ```
 
-*Verification:* Run `az network application-gateway list --resource-group "$NODE_RG" --output table` and confirm `dev-k8s-appgw` is gone.
+*Wait for the Application Gateway deletion to complete (typically 2–5 minutes) before deleting the Public IP or subnet.*
+
+Verify it is deleted:
+
+```bash
+az rest \
+  --method get \
+  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$NODE_RG/providers/Microsoft.Network/applicationGateways?api-version=2024-07-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$NODE_RG/providers/Microsoft.Network/applicationGateways?api-version=2024-07-01)" \
+  --query "value[].{Name:name,State:properties.provisioningState}" \
+  --output table
+```
 
 ---
 
-## 6. Delete the Auto-Created Public IP
-
-Wait for Step 5 to finish so the Public IP is detached, then delete it:
+## 5. Delete the Orphaned Public IP Address
 
 ```bash
 if [ -n "$PUBLIC_IP_ID" ]; then
-  az network public-ip delete --ids "$PUBLIC_IP_ID"
+  az rest \
+    --method delete \
+    --url "[https://management.azure.com](https://management.azure.com)${PUBLIC_IP_ID}?api-version=2024-07-01"
+else
+  echo "No PUBLIC_IP_ID captured. Check remaining Public IPs in $NODE_RG below."
 fi
+
+# Verify no orphaned AppGW Public IP remains in NODE_RG
+az rest \
+  --method get \
+  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$NODE_RG/providers/Microsoft.Network/publicIPAddresses?api-version=2024-07-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$NODE_RG/providers/Microsoft.Network/publicIPAddresses?api-version=2024-07-01)" \
+  --query "value[].{Name:name,IP:properties.ipAddress}" \
+  --output table
 ```
 
-*Verification:* Run `az network public-ip list --resource-group "$NODE_RG" --output table` and confirm the AppGW Public IP is no longer listed.
+*(Note: Leave the default Kubernetes outbound Public IP intact.)*
 
 ---
 
-## 7. Delete the Dedicated Application Gateway Subnet
-
-Once the Application Gateway is deleted, the subnet is no longer in use and can be removed:
+## 6. Delete the Dedicated Application Gateway Subnet
 
 ```bash
-if [ -n "$APPGW_SUBNET_ID" ]; then
-  az network vnet subnet delete --ids "$APPGW_SUBNET_ID"
-fi
+az network vnet subnet delete \
+  --resource-group "$VNET_RG" \
+  --vnet-name "$VNET_NAME" \
+  --name "$APPGW_SUBNET_NAME"
 ```
 
-*Verification:* Run `az network vnet subnet show --ids "$APPGW_SUBNET_ID"` (it should return a `ResourceNotFound` error).
+Verify only the original subnets remain (`aks-subnet`, `aks-appgateway`, `aks-virtualkubelet`):
+
+```bash
+az network vnet subnet list \
+  --resource-group "$VNET_RG" \
+  --vnet-name "$VNET_NAME" \
+  --query "[].{Name:name,AddressPrefix:addressPrefix}" \
+  --output table
+```
 
 ---
 
-## 8. (Optional) Remove Residual AGIC Managed Identity
-
-When the add-on is disabled, Azure typically leaves behind or cleans up the `ingressapplicationgateway-<cluster-name>` identity. To check and delete it if it still exists:
+## 7. Final Verification
 
 ```bash
-AGIC_IDENTITY="ingressapplicationgateway-${AKS_NAME}"
+# 1. Confirm AGIC add-on is disabled
+az rest --method get --url "$AKS_URL" \
+  --query "properties.addonProfiles.ingressApplicationGateway.enabled" \
+  --output tsv
 
-az identity delete \
-  --resource-group "$NODE_RG" \
-  --name "$AGIC_IDENTITY" 2>/dev/null || echo "Identity already removed."
+# 2. Confirm AGIC pod is gone from kube-system
+kubectl get pods -n kube-system -l app=ingress-appgw
+
+# 3. Confirm sample app and ingress are gone
+kubectl get ingress,svc,deployment -l app=aspnetapp
 ```
-
-*Verification:* Run `az identity list --resource-group "$NODE_RG" --output table` and confirm `ingressapplicationgateway-dev-k8s-cluster` is not present.
