@@ -206,9 +206,11 @@ echo "Selected AppGW Subnet CIDR: $APPGW_SUBNET_CIDR"
 ```bash
 AGIC_ENABLED=$(az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01" \
   --query "properties.addonProfiles.ingressApplicationGateway.enabled" \
   --output tsv)
+
+echo "AGIC Enabled: $AGIC_ENABLED"
 
 if [ "$AGIC_ENABLED" = "true" ]; then
   echo "AGIC is already enabled. Inspect existing configuration before proceeding."
@@ -242,14 +244,14 @@ az aks enable-addons \
 # Verify add-on configuration
 az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01" \
   --query "properties.addonProfiles.ingressApplicationGateway" \
   --output json
 
 # Store Application Gateway Resource ID and Resource Group
 APPGW_ID=$(az rest \
   --method get \
-  --url "[https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01](https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01)" \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/$AKS_NAME?api-version=2026-06-01" \
   --query "properties.addonProfiles.ingressApplicationGateway.config.effectiveApplicationGatewayId" \
   --output tsv)
 
@@ -267,26 +269,26 @@ echo "Application Gateway RG: $APPGW_RG"
 # Verify Application Gateway SKU (should be Standard_v2)
 az rest \
   --method get \
-  --url "[https://management.azure.com](https://management.azure.com)${APPGW_ID}?api-version=2024-07-01" \
+  --url "https://management.azure.com${APPGW_ID}?api-version=2024-07-01" \
   --query "properties.sku" \
   --output table
 
 # Retrieve and display Public IP
 PUBLIC_IP_ID=$(az rest \
   --method get \
-  --url "[https://management.azure.com](https://management.azure.com)${APPGW_ID}?api-version=2024-07-01" \
+  --url "https://management.azure.com${APPGW_ID}?api-version=2024-07-01" \
   --query "properties.frontendIPConfigurations[0].properties.publicIPAddress.id" \
   --output tsv)
 
 APPGW_PUBLIC_IP=$(az rest \
   --method get \
-  --url "[https://management.azure.com](https://management.azure.com)${PUBLIC_IP_ID}?api-version=2024-07-01" \
+  --url "https://management.azure.com${PUBLIC_IP_ID}?api-version=2024-07-01" \
   --query "properties.ipAddress" \
   --output tsv)
 
 az rest \
   --method get \
-  --url "[https://management.azure.com](https://management.azure.com)${PUBLIC_IP_ID}?api-version=2024-07-01" \
+  --url "https://management.azure.com${PUBLIC_IP_ID}?api-version=2024-07-01" \
   --query "{name:name,ipAddress:properties.ipAddress,sku:sku.name,allocation:properties.publicIPAllocationMethod}" \
   --output table
 
@@ -342,75 +344,12 @@ spec:
       targetPort: 8080
 ```
 
-Apply and verify:
 
-```bash
-kubectl apply -f aspnetapp.yaml
-kubectl get pods -l app=aspnetapp
-kubectl get svc aspnetapp
-```
 
----
 
-## 14. Create Kubernetes Ingress
 
-Create `ingress.yaml`:
 
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: aspnetapp-ingress
-spec:
-  ingressClassName: azure-application-gateway
-  rules:
-    - http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: aspnetapp
-                port:
-                  number: 80
-```
 
-Apply the Ingress:
 
-```bash
-kubectl apply -f ingress.yaml
-```
-
-*(If you hit a stale `validate.nginx.ingress.kubernetes.io` webhook error from a previous NGINX installation, run `kubectl delete validatingwebhookconfiguration ingress-nginx-admission` and re-apply.)*
-
----
-
-## 15. Verify Routing & Test Externally
-
-```bash
-# Confirm Ingress received the Application Gateway Public IP
-kubectl get ingress aspnetapp-ingress
-
-# Check Application Gateway backend health
-az network application-gateway show-backend-health \
-  --ids "$APPGW_ID" \
-  --output table
-
-# Test external HTTP connectivity
-echo "Testing http://$APPGW_PUBLIC_IP/"
-curl -I "http://$APPGW_PUBLIC_IP/"
-```
-
-An `HTTP/1.1 200 OK` response confirms traffic is flowing from the internet through the automatically provisioned Azure Application Gateway (`Standard_v2`) directly to your AKS pods.
-
-### Troubleshooting
-
-If the Ingress does not receive an IP or returns `502 Bad Gateway`:
-
-```bash
-# Inspect AGIC controller logs
-kubectl logs -n kube-system -l app=ingress-appgw --tail=50
-
-# Check Ingress events
 kubectl describe ingress aspnetapp-ingress
 ```
